@@ -12,10 +12,12 @@ import { convertWikilinks, isWikilink, wikilinkTarget, CopyButton, codeBlockInfo
 import { useDrawerFocus } from '@/lib/useDrawerFocus';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch, authFetchJson } from '@/lib/authFetch';
-import { readJson, writeStorage } from '@/lib/storage';
+import { CHAT_MODELS, CHAT_MODEL_LABELS, DEFAULT_CHAT_MODEL, isChatModel, type ChatModel } from '@/lib/chatModels';
+import { readJson, readStorage, writeStorage } from '@/lib/storage';
 import { saveChatSessionsToCloud, subscribeToChatSessions } from '@/lib/firestoreChat';
 
 const SESSIONS_STORAGE_KEY = 'mz_chat_sessions';
+const MODEL_STORAGE_KEY = 'mz_chat_model';
 const MAX_SESSIONS = 50;
 // All sessions live in one Firestore document, which is capped at 1 MiB.
 const MAX_SESSIONS_BYTES = 800_000;
@@ -28,6 +30,7 @@ export interface ChatMessage {
   id: string;
   role: string;
   content: string;
+  model?: ChatModel;
 }
 
 export interface ChatSession {
@@ -67,6 +70,10 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
   const { user } = useAuth();
   const [isSyncing, setIsSyncing] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'context'>('chat');
+  const [model, setModel] = useState<ChatModel>(() => {
+    const saved = readStorage(MODEL_STORAGE_KEY);
+    return isChatModel(saved) ? saved : DEFAULT_CHAT_MODEL;
+  });
 
   // Sessions are the single source of truth; the visible messages are derived from them.
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
@@ -213,12 +220,13 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
       const res = await authFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input: text, history: recentHistory }),
+        body: JSON.stringify({ input: text, history: recentHistory, model }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to fetch response');
 
       const aiMessage: ChatMessage = { id: newId(), role: 'assistant', content: String(data.text ?? '') };
+      if (isChatModel(data.model)) aiMessage.model = data.model;
       commitSessions(prev => prev.map(s => s.id !== sessionId ? s : {
         ...s,
         messages: [...s.messages, aiMessage],
@@ -382,6 +390,9 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
                       <Aperture size={16} className="text-brass" />
                     </div>
                     <div className="flex-1 min-w-0 text-white/90 text-[15px] leading-relaxed break-words [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:mb-1 [&_table]:block [&_table]:overflow-x-auto [&_h1]:text-lg [&_h1]:font-bold [&_h2]:text-base [&_h2]:font-bold [&_h3]:font-semibold">
+                      {isChatModel(m.model) && (
+                        <div className="mb-1 text-xs text-muted">{CHAT_MODEL_LABELS[m.model]}</div>
+                      )}
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm, remarkMath]}
                         rehypePlugins={[rehypeKatex]}
@@ -473,6 +484,22 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
 
           {/* Chat Input */}
           <div className="px-3 sm:px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] bg-transparent shrink-0">
+            <label className="mb-2 flex items-center gap-2 text-xs text-muted">
+              Model
+              <select
+                value={model}
+                disabled={isLoading}
+                onChange={(e) => {
+                  const selected = e.target.value;
+                  if (!isChatModel(selected)) return;
+                  setModel(selected);
+                  writeStorage(MODEL_STORAGE_KEY, selected);
+                }}
+                className="min-h-9 max-w-full rounded-md border border-rule bg-inset px-2 text-base text-paper md:text-sm disabled:opacity-60"
+              >
+                {CHAT_MODELS.map(id => <option key={id} value={id}>{CHAT_MODEL_LABELS[id]}</option>)}
+              </select>
+            </label>
             <form onSubmit={handleSubmit} className="relative flex items-end bg-background/80 border border-rule rounded-xl py-2 px-2 pr-2 transition-all focus-within:border-brass">
               <textarea
                 ref={textareaRef}
