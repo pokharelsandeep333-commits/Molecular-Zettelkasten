@@ -2,17 +2,16 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { promises as fs } from 'fs';
 import { GoogleGenAI } from '@google/genai';
+import { CHAT_MODELS, CHAT_MODEL_LABELS, DEFAULT_CHAT_MODEL, type ChatModel } from '@/lib/chatModels';
 import { guard } from '@/lib/firebase-admin';
 import { LIMITS } from '@/lib/rateLimit';
 import { performSemanticSearch, hitToSlug } from '@/lib/semanticSearch';
 import { resolveInVault } from '@/lib/vault';
 
 const HYDE_MODEL = 'gemini-3.5-flash-lite';
-const ANSWER_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', HYDE_MODEL] as const;
-const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const TRANSIENT_STATUSES = new Set([408, 500, 502, 503, 504]);
 const MAX_OUTPUT_TOKENS = 4096;
-// Leave room within a proxied chat request for retrieval and all four attempts.
-const ANSWER_ATTEMPT_MS = 25_000;
+const ANSWER_TIMEOUT_MS = 25_000;
 
 const ChatRequest = z.object({
   input: z.string().trim().min(1, 'Input is required.').max(4000),
@@ -23,7 +22,7 @@ const ChatRequest = z.object({
     }))
     .max(10)
     .default([]),
-  model: z.enum(ANSWER_MODELS).default(ANSWER_MODELS[0]),
+  model: z.enum(CHAT_MODELS).default(DEFAULT_CHAT_MODEL),
 });
 
 // Constructed lazily: GEMINI_API_KEY is absent during `next build`.
@@ -37,29 +36,23 @@ function providerStatus(error: unknown) {
   }
 }
 
-async function answerChat(firstModel: typeof ANSWER_MODELS[number], input: string, systemInstruction: string, signal: AbortSignal) {
-  for (const model of ANSWER_MODELS.slice(ANSWER_MODELS.indexOf(firstModel))) {
+async function answerChat(model: ChatModel, input: string, systemInstruction: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const deadline = AbortSignal.timeout(ANSWER_TIMEOUT_MS);
+  try {
+    const result = await getClient().interactions.create({
+      model,
+      input,
+      system_instruction: systemInstruction,
+      generation_config: { max_output_tokens: MAX_OUTPUT_TOKENS },
+      store: false,
+    }, { maxRetries: 0, fetchOptions: { signal: AbortSignal.any([signal, deadline]) } });
+    if (!result.output_text?.trim()) throw new Error('Gemini returned no answer text.');
+    return { text: result.output_text, model };
+  } catch (error) {
     signal.throwIfAborted();
-    const deadline = AbortSignal.timeout(ANSWER_ATTEMPT_MS);
-    try {
-      const result = await getClient().interactions.create({
-        model,
-        input,
-        system_instruction: systemInstruction,
-        generation_config: { max_output_tokens: MAX_OUTPUT_TOKENS },
-        store: false,
-      }, { maxRetries: 0, fetchOptions: { signal: AbortSignal.any([signal, deadline]) } });
-      if (!result.output_text?.trim()) throw new Error('Gemini returned no answer text.');
-      return { text: result.output_text, model };
-    } catch (error) {
-      signal.throwIfAborted();
-      const failure = deadline.aborted ? deadline.reason : error;
-      const status = providerStatus(failure);
-      if (!status || !TRANSIENT_STATUSES.has(status) || model === ANSWER_MODELS.at(-1)) throw failure;
-      console.warn('Gemini answer model unavailable', { model, status });
-    }
+    throw deadline.aborted ? deadline.reason : error;
   }
-  throw new Error('No answer model available.');
 }
 
 function stripMarkdown(text: string): string {
@@ -177,17 +170,21 @@ ${contextString}`;
     return NextResponse.json(await answerChat(model, finalInput, systemInstruction, req.signal));
   } catch (error: unknown) {
     const status = providerStatus(error);
-    console.error('Chat request failed', { status });
+    console.error('Chat request failed', { model, status });
 
+    const modelLabel = CHAT_MODEL_LABELS[model];
     if (status === 429) {
       return NextResponse.json(
-        { error: 'API Quota Exhausted. Please wait before trying again.' },
+        { error: `${modelLabel} has reached its quota. Try again later or choose another model.` },
         { status: 429 }
       );
     }
 
-    if (status && TRANSIENT_STATUSES.has(status)) {
-      return NextResponse.json({ error: 'The assistant is temporarily unavailable. Please try again.' }, { status: 503 });
+    if (status === 404 || (status && TRANSIENT_STATUSES.has(status))) {
+      return NextResponse.json(
+        { error: `${modelLabel} is unavailable. Try again or choose another model.` },
+        { status: 503 }
+      );
     }
 
     return NextResponse.json({ error: 'Failed to process chat request.' }, { status: 500 });

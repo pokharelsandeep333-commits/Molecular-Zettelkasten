@@ -29,31 +29,42 @@ describe('chat model routing', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-  it.each([0, 1, 2, 3])('stops at the first available answer model after %i failures', async failures => {
-    for (const status of [429, 503, 502].slice(0, failures)) create.mockRejectedValueOnce({ status });
+  it.each(models)('uses the requested answer model %s', async model => {
     create.mockResolvedValueOnce({ output_text: 'Answer' });
-    const response = await post();
+    const response = await post(longInput, model);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ text: 'Answer', model: models[failures] });
-    expect(create.mock.calls.map(([params]) => params.model)).toEqual(models.slice(0, failures + 1));
+    expect(await response.json()).toEqual({ text: 'Answer', model });
     expect(search).toHaveBeenCalledTimes(1);
-    for (const [params, options] of create.mock.calls) {
-      expect(params).toEqual({ ...create.mock.calls[0][0], model: params.model });
-      expect(params).toMatchObject({ input: longInput, store: false, generation_config: { max_output_tokens: 4096 } });
-      expect(options.maxRetries).toBe(0);
-    }
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ model, input: longInput, store: false, generation_config: { max_output_tokens: 4096 } }),
+      expect.objectContaining({ maxRetries: 0 }),
+    );
   });
 
-  it.each([429, 503])('returns a temporary error after all models return %i', async status => {
-    create.mockRejectedValue({ status });
-    expect((await post()).status).toBe(status);
-    expect(create.mock.calls.map(([params]) => params.model)).toEqual(models);
+  it('defaults to Hydrogen when the caller omits the model', async () => {
+    create.mockResolvedValueOnce({ output_text: 'Answer' });
+    expect(await (await post()).json()).toEqual({ text: 'Answer', model: models[0] });
   });
 
-  it('moves to the next model when an attempt reaches its deadline', async () => {
+  it('rejects unsupported models before retrieval or generation', async () => {
+    expect((await post(longInput, 'gemini-4-carbon')).status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it.each([[429, 429], [404, 503], [503, 503]])('returns an error after one answer attempt when Gemini returns %i', async (providerStatus, responseStatus) => {
+    create.mockRejectedValueOnce({ status: providerStatus });
+    const response = await post(longInput, models[1]);
+    expect(response.status).toBe(responseStatus);
+    expect((await response.json()).error).toContain('Gemini 3.8 Flash');
+    expect(create.mock.calls.map(([params]) => params.model)).toEqual([models[1]]);
+  });
+
+  it('returns an error when the selected model reaches its deadline', async () => {
     vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(AbortSignal.abort(new DOMException('Timed out', 'TimeoutError')));
-    create.mockRejectedValueOnce(new Error('SDK aborted')).mockResolvedValueOnce({ output_text: 'Answer' });
-    expect(await (await post()).json()).toEqual({ text: 'Answer', model: models[1] });
+    create.mockRejectedValueOnce(new Error('SDK aborted'));
+    expect((await post()).status).toBe(503);
+    expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0][1].fetchOptions.signal.aborted).toBe(true);
   });
 
@@ -69,7 +80,7 @@ describe('chat model routing', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps short-query expansion separate from the answer chain', async () => {
+  it('keeps short-query expansion separate from the answer model', async () => {
     create.mockResolvedValueOnce({ output_text: 'search terms' }).mockResolvedValueOnce({ output_text: 'Answer' });
     expect((await post('short query')).status).toBe(200);
     expect(search).toHaveBeenCalledWith('search terms', 3);
@@ -77,11 +88,11 @@ describe('chat model routing', () => {
     expect(create.mock.calls[0][0].generation_config.max_output_tokens).toBe(64);
   });
 
-  it('uses the original query when expansion fails and respects the requested starting model', async () => {
-    create.mockRejectedValueOnce({ status: 429 }).mockRejectedValueOnce({ status: 503 })
-      .mockResolvedValueOnce({ output_text: 'Answer' });
-    expect((await post('short query', models[2])).status).toBe(200);
+  it('uses the original query when expansion fails and answers with the requested model', async () => {
+    create.mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce({ output_text: 'Answer' });
+    const response = await post('short query', models[2]);
+    expect(await response.json()).toEqual({ text: 'Answer', model: models[2] });
     expect(search).toHaveBeenCalledWith('short query', 3);
-    expect(create.mock.calls.map(([params]) => params.model)).toEqual([models[3], models[2], models[3]]);
+    expect(create.mock.calls.map(([params]) => params.model)).toEqual([models[3], models[2]]);
   });
 });
