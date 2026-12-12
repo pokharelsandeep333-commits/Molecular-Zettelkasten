@@ -27,7 +27,10 @@ async function buildTree(dir: string, baseDir: string): Promise<TreeNode[]> {
 
     for (const entry of sortedEntries) {
       if (dir === baseDir) {
-        const allowedRootEntries = ['Raw', 'Wiki', 'AGENTS.md', 'Cloud Infrastructure.md'];
+        // Mirrors the LLM-Wiki layout (vault reorg 2026-12-04): project memory,
+        // class notes, reference, the compiled wiki and its sources. Root files
+        // (AGENTS.md, CLAUDE.md, README.md, Dashboard.md) stay hidden.
+        const allowedRootEntries = ['Courses', 'Projects', 'Raw', 'Reference', 'Wiki'];
         if (!allowedRootEntries.includes(entry.name)) {
           continue;
         }
