@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from './route';
+import { readNoteBody } from '@/lib/vault';
+vi.mock('@/lib/vault', () => ({ readNoteBody: vi.fn(), resolveInVault: vi.fn() }));
 
 const { create, search } = vi.hoisted(() => ({ create: vi.fn(), search: vi.fn() }));
 vi.mock('@google/genai', () => ({
@@ -23,11 +25,60 @@ describe('chat model routing', () => {
   beforeEach(() => {
     vi.stubEnv('GEMINI_API_KEY', 'unit-test-placeholder');
     create.mockReset();
+    vi.mocked(readNoteBody).mockReset().mockResolvedValue('Only this source.');
     search.mockReset().mockResolvedValue([]);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+
+  function selected(body: object) {
+    return POST(new Request('http://localhost/api/chat', {
+      method: 'POST', body: JSON.stringify({ noteSlug: 'Courses/One', ...body }),
+    }));
+  }
+
+  it('uses only the exact note, skips expansion and caps long content', async () => {
+    vi.mocked(readNoteBody).mockResolvedValueOnce('x'.repeat(25000));
+    create.mockResolvedValueOnce({ output_text: 'Response' });
+    const response = await selected({ input: 'Explain this', model: models[1] });
+    expect(await response.json()).toEqual({ text: 'Response', model: models[1], truncated: true });
+    expect(readNoteBody).toHaveBeenCalledWith('Courses/One');
+    expect(search).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    const params = create.mock.calls[0][0];
+    expect(JSON.parse(params.input).note.content).toHaveLength(24000);
+    expect(params.store).toBe(false);
+  });
+
+  it('never falls back to vault chat for a missing, hidden or invalid source', async () => {
+    vi.mocked(readNoteBody).mockResolvedValue(null);
+    expect((await selected({ input: 'Test' })).status).toBe(404);
+    for (const noteSlug of ['../Escape', '_private/Note', '.git/config', 'a\\b', '', 'C:/Notes']) {
+      expect((await selected({ mode: 'study', noteSlug })).status).toBe(400);
+    }
+    expect(readNoteBody).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('generates a validated study deck with one stateless call', async () => {
+    const questions = [{ prompt: 'Which source?', answer: 'This one', distractors: ['A', 'B', 'C'], explanation: 'Only this source.' }];
+    create.mockResolvedValueOnce({ output_text: JSON.stringify(questions) });
+    expect(await (await selected({ mode: 'study' })).json()).toEqual({ model: models[0], questions, truncated: false });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      store: false, response_format: { mime_type: 'application/json', schema: { type: 'array' } },
+    });
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed or ambiguous quiz choices', async () => {
+    for (const output_text of ['bad json', '[]', JSON.stringify([{ prompt: 'Q', answer: 'A', distractors: ['a', 'b', 'c'], explanation: 'E' }])]) {
+      create.mockResolvedValueOnce({ output_text });
+      expect((await selected({ mode: 'study' })).status).toBe(502);
+    }
+  });
 
   it.each(models)('uses the requested answer model %s', async model => {
     create.mockResolvedValueOnce({ output_text: 'Answer' });

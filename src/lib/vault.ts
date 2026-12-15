@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
+import { extractLinks, resolveLinks, type GraphNote } from './noteGraph';
 
 export const getVaultPath = () => process.env.VAULT_PATH || '';
 
@@ -162,20 +163,44 @@ export const toDateString = (value: unknown): string =>
 export const normalizeTags = (tags: unknown): string[] =>
   Array.isArray(tags) ? tags.map(String) : tags ? [String(tags)] : [];
 
-let notesCache: { at: number; notes: NoteMetadata[] } | null = null;
+interface NoteIndex {
+  at: number;
+  notes: NoteMetadata[];
+  graph: GraphNote[];
+}
+
+let notesCache: NoteIndex | null = null;
+let pendingNotes: Promise<NoteIndex> | null = null;
+
+async function noteIndex() {
+  if (!getVaultPath()) throw new Error('Vault is not configured');
+  if (notesCache && Date.now() - notesCache.at < INDEX_TTL_MS) return notesCache;
+  pendingNotes ??= buildNoteIndex().finally(() => { pendingNotes = null; });
+  return pendingNotes;
+}
+
+export async function getNoteGraph() {
+  return (await noteIndex()).graph;
+}
 
 /** Metadata for every markdown note, cached so search does not re-read the vault per keystroke. */
 export async function getAllNotes(): Promise<NoteMetadata[]> {
-  if (notesCache && Date.now() - notesCache.at < INDEX_TTL_MS) return notesCache.notes;
+  return (await noteIndex()).notes;
+}
+
+async function buildNoteIndex(): Promise<NoteIndex> {
   const index = await getFileIndex();
   const notes: NoteMetadata[] = [];
+  const links: GraphNote[] = [];
   for (const filePath of index.files) {
     if (!filePath.endsWith('.md')) continue;
     try {
       const { data, content: body } = parseFrontMatter(await fs.readFile(/*turbopackIgnore: true*/ filePath, 'utf-8'));
+      const slug = toVaultSlug(filePath).replace(/\.md$/, '');
+      const title = String(data.title || path.basename(filePath, '.md'));
+      links.push({ slug, title, links: extractLinks(body, slug) });
       notes.push({
-        slug: toVaultSlug(filePath).replace(/\.md$/, ''),
-        title: String(data.title || path.basename(filePath, '.md')),
+        slug, title,
         tags: normalizeTags(data.tags),
         created: toDateString(data.created || data.date),
         modified: toDateString(data.modified || data.updated),
@@ -185,6 +210,14 @@ export async function getAllNotes(): Promise<NoteMetadata[]> {
       // Skip unreadable or malformed notes rather than failing the whole listing.
     }
   }
-  notesCache = { at: Date.now(), notes };
-  return notes;
+  notesCache = { at: Date.now(), notes, graph: resolveLinks(links) };
+  return notesCache;
+}
+
+/** A selected note must still exist at this exact path. Never substitute a namesake. */
+export async function readNoteBody(slug: string): Promise<string | null> {
+  const file = await resolveInVault(`${slug}.md`);
+  if (!file || !file.endsWith('.md') || toVaultSlug(file) !== `${slug}.md`) return null;
+  const raw = await fs.readFile(/*turbopackIgnore: true*/ file, 'utf8').catch(() => null);
+  return raw === null ? null : parseFrontMatter(raw).content;
 }

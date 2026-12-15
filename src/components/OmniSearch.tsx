@@ -65,6 +65,7 @@ export const OmniSearch: React.FC<OmniSearchProps> = ({ onSelectNote }) => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!isOpen && document.querySelector('dialog[open]')) return;
         e.preventDefault();
         if (isOpen) close();
         else open();

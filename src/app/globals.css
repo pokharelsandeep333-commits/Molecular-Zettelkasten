@@ -43,9 +43,20 @@ button, input, textarea, a { -webkit-tap-highlight-color: transparent; }
 .access-header { min-height: clamp(4.5rem, 9vh, 6rem); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .privacy-label { display: inline-flex; align-items: center; gap: .5rem; color: var(--text-muted); font-size: .78rem; }
 .access-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); border: 1px solid var(--background-modifier-border); border-radius: 1rem; overflow: hidden; }
-.study-cover { position: relative; isolation: isolate; display: flex; align-items: end; min-height: 38rem; overflow: hidden; background: #131411; border-right: 1px solid var(--background-modifier-border); }
-.cover-image { position: absolute; z-index: -1; inset: 0; background: linear-gradient(to top, #10110ff2 0%, #10110fca 19%, transparent 57%), url('/molecular-study.webp') 58% 20% / auto 80% no-repeat; }
-.cover-copy { padding: clamp(2rem, 4.5vw, 5rem); }
+.study-cover {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 38rem;
+  background: var(--background);
+  border-right: 1px solid var(--background-modifier-border);
+}
+.cover-image {
+  margin: clamp(1rem, 2vw, 2rem);
+  margin-bottom: 0;
+  background: var(--background) url('/molecular-study.webp') center / contain no-repeat;
+  background-blend-mode: lighten;
+}
+.cover-copy { padding: clamp(2rem, 4.5vw, 5rem); padding-top: 0; }
 .cover-copy h1, .access-form-inner h2, .display-title { font-family: var(--font-display); font-weight: 400; }
 .cover-copy h1 { font-size: clamp(3.3rem, 5.6vw, 6.5rem); line-height: .99; letter-spacing: -.061em; }
 .cover-copy em { color: var(--text-accent); }
@@ -70,13 +81,16 @@ button, input, textarea, a { -webkit-tap-highlight-color: transparent; }
 .password-toggle { display: grid; place-items: center; position: absolute; inset: 2px 2px 2px auto; width: 2.75rem; color: var(--text-muted); border-radius: .4rem; }
 .password-toggle:hover { color: var(--foreground); }
 .form-alert { margin-bottom: 1rem; padding: .7rem .85rem; background: #382723; color: #f5b6a9; border-radius: .4rem; font-size: .875rem; }
+@media (min-width: 768px) and (max-aspect-ratio: 6/5) {
+  .study-cover { grid-template-rows: min(35vw, 36rem) auto; align-content: center; }
+}
 @media (max-width: 767px) {
   .access-header { min-height: 4rem; padding-top: env(safe-area-inset-top); }
   .access-layout { display: block; flex: none; }
-  .study-cover { min-height: 9.25rem; border-right: 0; border-bottom: 1px solid var(--background-modifier-border); }
-  .cover-image { background: linear-gradient(90deg, #11120ffa 7%, #11120fbd 50%, transparent 80%), url('/molecular-study.webp') right center / 75% auto no-repeat; }
-  .cover-copy { padding: 1.4rem; }
-  .cover-copy h1 { font-size: 2.45rem; }
+  .study-cover { grid-template: 1fr / auto 1fr; min-height: 9.25rem; border-right: 0; border-bottom: 1px solid var(--background-modifier-border); }
+  .cover-image { grid-area: 1 / 2; margin: .75rem; }
+  .cover-copy { grid-area: 1 / 1; align-self: center; padding: 0 0 0 clamp(1rem, 5vw, 1.4rem); }
+  .cover-copy h1 { font-size: clamp(1.6rem, 8vw, 2.45rem); }
   .cover-copy p { display: none; }
   .access-form-panel { padding: 1.8rem clamp(1rem, 6vw, 2rem) 2rem; }
   .access-form-inner h2 { font-size: 2.25rem; }

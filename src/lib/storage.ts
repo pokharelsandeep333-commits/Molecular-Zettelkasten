@@ -11,8 +11,9 @@ export function readStorage(key: string): string | null {
 export function writeStorage(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
+    return true;
   } catch {
-    // Storage unavailable or full; the setting just won't persist.
+    return false;
   }
 }
 

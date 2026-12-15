@@ -90,6 +90,14 @@ describe('locateVaultFile', () => {
 });
 
 describe('getAllNotes', () => {
+  it('reads the selected body without metadata and never substitutes another path', async () => {
+    const { readNoteBody, getNoteGraph } = await loadVault();
+    expect(await readNoteBody('Wiki/Note')).toBe('Body');
+    expect(await readNoteBody('Other/Note')).toBeNull();
+    expect(await readNoteBody('../outside')).toBeNull();
+    expect(await getNoteGraph()).toEqual([{ slug: 'Wiki/Note', title: 'A Note', links: [] }]);
+  });
+
   it('lists notes with front matter metadata', async () => {
     const { getAllNotes } = await loadVault();
     const notes = await getAllNotes();
