@@ -14,6 +14,7 @@ interface NoteDetail {
 }
 
 interface MainContentProps {
+  tools: React.ReactNode;
   home: React.ReactNode;
   onHome: () => void;
   activeNoteDetail: NoteDetail | null;
@@ -26,6 +27,7 @@ interface MainContentProps {
 }
 
 export const MainContent: React.FC<MainContentProps> = ({
+  tools,
   home,
   onHome,
   activeNoteDetail,
@@ -73,10 +75,11 @@ export const MainContent: React.FC<MainContentProps> = ({
           </button>
 
           <button onClick={onHome} className="text-sm font-medium text-muted hover:text-paper shrink-0">Vault</button>
-          <span aria-hidden="true" className="text-muted">/</span>
-          <span className="text-sm truncate">{isLoadingNote ? 'Opening note…' : noteError ? 'Note unavailable' : activeNoteDetail?.title || 'Overview'}</span>
+          <span aria-hidden="true" className="hidden sm:block text-muted">/</span>
+          <span className="hidden sm:block text-sm truncate">{isLoadingNote ? 'Opening note…' : noteError ? 'Note unavailable' : activeNoteDetail?.title || 'Overview'}</span>
         </div>
 
+        {tools}
         <button
           onClick={() => setIsChatVisible(!isChatVisible)}
           className="shrink-0 min-h-11 min-w-11 flex items-center justify-center gap-2 text-sm font-sans font-medium text-brass hover:text-white transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-2 rounded-full border border-rule"

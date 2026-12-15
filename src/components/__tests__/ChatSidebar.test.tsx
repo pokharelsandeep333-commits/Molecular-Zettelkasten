@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authFetch } from '@/lib/authFetch';
 import { ChatSidebar } from '../ChatSidebar';
@@ -10,6 +10,26 @@ vi.mock('@/lib/firestoreChat', () => ({ saveChatSessionsToCloud: vi.fn(), subscr
 afterEach(() => {
   localStorage.clear();
   vi.resetAllMocks();
+});
+
+it('keeps each note’s chat context separate from other notes and vault questions', async () => {
+  vi.mocked(authFetch).mockImplementation(async () => Response.json({ text: 'Reply' }));
+  const sidebar = (slug: string) => <ChatSidebar activeNoteSlug={slug} onNodeClick={vi.fn()} setIsChatVisible={vi.fn()} />;
+  const { rerender } = render(sidebar('Wiki/One'));
+  async function ask(n: number) {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Question ' + n } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(screen.getAllByText('Reply')).toHaveLength(n));
+    return JSON.parse(String(vi.mocked(authFetch).mock.calls[n - 1][1]?.body));
+  }
+  fireEvent.click(screen.getByText('This note'));
+  expect(await ask(1)).toMatchObject({ noteSlug: 'Wiki/One', history: [] });
+  rerender(sidebar('Wiki/Two'));
+  expect(await ask(2)).toMatchObject({ noteSlug: 'Wiki/Two', history: [] });
+  rerender(sidebar('Wiki/One'));
+  expect((await ask(3)).history).toEqual([{ role: 'user', content: 'Question 1' }, { role: 'assistant', content: 'Reply' }]);
+  fireEvent.click(screen.getByText('Whole vault'));
+  expect((await ask(4)).history).toEqual([]);
 });
 
 it('sends the selected model and remembers both the preference and the model that replied', async () => {

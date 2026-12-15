@@ -14,8 +14,10 @@ import { readJson, readStorage, writeStorage } from '@/lib/storage';
 import { useMediaQuery, matchesNow, MOBILE_QUERY, DESKTOP_QUERY } from '@/lib/useMediaQuery';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Download, FileText } from 'lucide-react';
+import { ReaderTools } from '@/components/ReaderTools';
 
 interface NoteResponse {
+  slug: string;
   title: string;
   content: string;
   created: string;
@@ -130,6 +132,7 @@ export default function Dashboard() {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       // CMD+\ or CTRL+\ to toggle Chat
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
@@ -162,7 +165,8 @@ export default function Dashboard() {
       const data = await authFetchJson<NoteResponse>(`/api/notes/${encodedSlug}`, { cache: 'no-store' });
       // A newer click superseded this request; drop the stale response.
       if (requestId !== noteRequestId.current) return;
-      setActiveNote({ slug, data });
+      setActiveNoteSlug(data.slug);
+      setActiveNote({ slug: data.slug, data });
     } catch (e) {
       if (requestId !== noteRequestId.current) return;
       console.error('Failed to load note', e);
@@ -218,6 +222,8 @@ export default function Dashboard() {
 
   // AuthProvider redirects signed-out users to /login.
   if (!user) return null;
+  const note = activeNote && !isLoadingNote && !activeNote.data.isRawFile
+    ? { slug: activeNote.slug, title: activeNote.data.title } : null;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -232,6 +238,7 @@ export default function Dashboard() {
           setIsLeftSidebarOpen={setIsLeftSidebarOpen}
         />
         <MainContent
+          tools={<ReaderTools key={user.uid} note={note} uid={user.uid} onOpen={openNoteFromPanel} />}
           home={<VaultHome tree={treeData} treeState={treeState} onOpen={openNote} />}
           onHome={openHome}
           activeNoteDetail={activeNoteDetail}
@@ -273,7 +280,8 @@ export default function Dashboard() {
               <ChatSidebar
                 onNodeClick={openNoteFromPanel}
                 setIsChatVisible={setIsChatVisible}
-                activeNoteSlug={activeNoteSlug}
+                activeNoteSlug={note?.slug}
+                activeNoteTitle={note?.title}
                 isOverlay={isChatOverlay}
               />
             </motion.aside>

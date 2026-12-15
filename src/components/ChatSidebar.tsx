@@ -31,6 +31,8 @@ export interface ChatMessage {
   role: string;
   content: string;
   model?: ChatModel;
+  noteSlug?: string;
+  truncated?: boolean;
 }
 
 export interface ChatSession {
@@ -52,6 +54,7 @@ interface ChatSidebarProps {
   onNodeClick: (slug: string) => void;
   setIsChatVisible: (v: boolean) => void;
   activeNoteSlug?: string | null;
+  activeNoteTitle?: string;
   /** True when the panel floats over the note (phones, tablets, small laptops). */
   isOverlay?: boolean;
 }
@@ -65,7 +68,7 @@ function trimSessions(sessions: ChatSession[]): ChatSession[] {
   return sorted;
 }
 
-export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChatVisible, activeNoteSlug, isOverlay = false }) => {
+export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChatVisible, activeNoteSlug, activeNoteTitle, isOverlay = false }) => {
   const drawerRef = useDrawerFocus<HTMLDivElement>(isOverlay);
   const { user } = useAuth();
   const [isSyncing, setIsSyncing] = useState(false);
@@ -87,6 +90,8 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
   const activeSessionIdRef = useRef(activeSessionId);
 
   const [input, setInput] = useState('');
+  const [useOpenNote, setUseOpenNote] = useState(false);
+  const noteSlug = useOpenNote && activeNoteSlug ? activeNoteSlug : undefined;
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -199,9 +204,11 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
     // Pin the reply to the session that asked, even if the user switches chats meanwhile.
     const sessionId = activeSessionIdRef.current;
     const recentHistory = (sessionsRef.current.find(s => s.id === sessionId)?.messages ?? [])
+      .filter(m => m.noteSlug === noteSlug)
       .slice(-4)
       .map(m => ({ role: m.role, content: m.content.slice(0, 8000) }));
     const userMessage: ChatMessage = { id: newId(), role: 'user', content: text };
+    if (noteSlug) userMessage.noteSlug = noteSlug;
 
     commitSessions(prev => prev.map(s => s.id !== sessionId ? s : {
       ...s,
@@ -220,13 +227,15 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
       const res = await authFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input: text, history: recentHistory, model }),
+        body: JSON.stringify({ input: text, history: recentHistory, model, noteSlug }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to fetch response');
 
       const aiMessage: ChatMessage = { id: newId(), role: 'assistant', content: String(data.text ?? '') };
       if (isChatModel(data.model)) aiMessage.model = data.model;
+      if (noteSlug) aiMessage.noteSlug = noteSlug;
+      if (data.truncated) aiMessage.truncated = true;
       commitSessions(prev => prev.map(s => s.id !== sessionId ? s : {
         ...s,
         messages: [...s.messages, aiMessage],
@@ -274,7 +283,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
 
       {/* Top Header Controls (Tabs) */}
       <div className="h-16 flex items-center justify-between gap-2 px-3 sm:px-4 shrink-0 relative z-20 border-b border-rule">
-        <div className="flex bg-inset rounded-md border border-rule p-0.5 overflow-hidden" role="tablist">
+        <div className="flex bg-inset rounded-md border border-rule p-0.5 [&_button:focus-visible]:outline-offset-[-2px]" role="tablist">
           <button
             role="tab"
             aria-selected={activeTab === 'chat'}
@@ -372,7 +381,9 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
               <div className="mt-5 px-2">
                 <Aperture className="mb-4 text-brass" size={28} strokeWidth={1.35} />
                 <h2 className="display-title text-3xl tracking-tight">Research assistant</h2>
-                <p className="mt-2 text-sm leading-relaxed text-muted">Ask E.D.I.T.H. a question about a topic in your notes.</p>
+                <p className="mt-2 text-sm leading-relaxed text-muted">{noteSlug
+                  ? 'Ask for a summary, a definition, or an explanation of a passage in this note.'
+                  : 'Ask E.D.I.T.H. a question about a topic in your notes.'}</p>
               </div>
             )}
 
@@ -381,6 +392,8 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
                 {m.role === 'user' ? (
                   <div className="w-full flex justify-end">
                     <div className="bg-brass/10 text-white border border-brass/40 rounded-md px-4 sm:px-5 py-3 max-w-[85%] text-[15px] leading-relaxed  whitespace-pre-wrap break-words">
+                      {m.noteSlug && <button className="block max-w-full truncate text-xs text-brass hover:underline mb-1" title={m.noteSlug}
+                        onClick={() => m.noteSlug && onNodeClick(m.noteSlug)}>{m.noteSlug}</button>}
                       {m.content}
                     </div>
                   </div>
@@ -393,6 +406,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
                       {isChatModel(m.model) && (
                         <div className="mb-1 text-xs text-muted">{CHAT_MODEL_LABELS[m.model]}</div>
                       )}
+                      {m.truncated && <p className="text-xs text-muted">Based on the first 24,000 characters.</p>}
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm, remarkMath]}
                         rehypePlugins={[rehypeKatex]}
@@ -484,6 +498,18 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
 
           {/* Chat Input */}
           <div className="px-3 sm:px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] bg-transparent shrink-0">
+            {activeNoteSlug && (
+              <div className="mb-3">
+                <div role="group" aria-label="Answer source" className="flex gap-1 p-1 bg-inset border border-rule rounded-md text-sm">
+                  {['Whole vault', 'This note'].map((label, i) => (
+                    <button key={label} aria-pressed={useOpenNote === Boolean(i)} onClick={() => setUseOpenNote(Boolean(i))}
+                      disabled={isLoading}
+                      className="flex-1 py-2 rounded-sm text-muted hover:text-paper aria-pressed:bg-brass/15 aria-pressed:text-brass">{label}</button>
+                  ))}
+                </div>
+                {noteSlug && <p className="mt-2 text-xs text-muted truncate" title={noteSlug}>Using <span className="text-paper">{activeNoteTitle || noteSlug}</span></p>}
+              </div>
+            )}
             <label className="mb-2 flex items-center gap-2 text-xs text-muted">
               Model
               <select
@@ -517,7 +543,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({ onNodeClick, setIsChat
                   }
                 }}
                 disabled={isLoading}
-                placeholder="Ask about your notes…"
+                placeholder={noteSlug ? 'Ask about this note…' : 'Ask about your notes…'}
                 aria-label="Message E.D.I.T.H."
                 rows={1}
                 maxLength={4000}

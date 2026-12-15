@@ -42,6 +42,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       // Don't leave private chats or note history behind on a shared device.
       try {
+        if (auth.currentUser) window.localStorage.removeItem(`mz_study:${auth.currentUser.uid}`);
         for (const key of ['mz_chat_sessions', 'arc_active_note', 'arc_recent_files']) {
           window.localStorage.removeItem(key);
         }
